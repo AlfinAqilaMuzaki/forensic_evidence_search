@@ -32,6 +32,23 @@ if errorlevel 1 (
     echo [GAGAL] Pembuatan installer gagal.
     goto :akhir
 )
+
+echo === Paket GPU NVIDIA (opsional) ===
+REM DLL CUDA diambil dari CUDA Toolkit di komputer developer (cuBLAS + cuDNN untuk Whisper/CTranslate2)
+if not exist "gpu_runtime\cublas64_12.dll" (
+    if defined CUDA_PATH if exist "%CUDA_PATH%\bin\cublas64_12.dll" (
+        mkdir "gpu_runtime" 2>nul
+        for %%D in (cublas64_12 cublasLt64_12 cudnn_ops64_9 cudnn_cnn64_9 cudnn_graph64_9 cudnn_heuristic64_9 cudnn_engines_precompiled64_9 cudnn_engines_runtime_compiled64_9) do (
+            if exist "%CUDA_PATH%\bin\%%D.dll" copy /y "%CUDA_PATH%\bin\%%D.dll" "gpu_runtime\" >nul
+        )
+    )
+)
+if exist "gpu_runtime\cublas64_12.dll" (
+    "%ISCC%" "installer\GpuPack.iss"
+    if errorlevel 1 echo [PERINGATAN] Paket GPU gagal dibuat - installer utama tetap valid.
+) else (
+    echo CUDA Toolkit tidak ditemukan - Paket GPU dilewati ^(installer utama tetap lengkap^).
+)
 echo.
 echo === SELESAI ===
 dir /b installer_output

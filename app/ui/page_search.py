@@ -136,7 +136,7 @@ class SearchPage(QWidget):
         g.setHorizontalSpacing(10)
         g.setVerticalSpacing(3)
         self.d = {}
-        for i, k in enumerate(("File", "Jenis", "Lokasi", "Terkait", "Path", "SHA-256", "MD5")):
+        for i, k in enumerate(("File", "Jenis", "Lokasi", "Terkait", "Identik", "Path", "SHA-256", "MD5")):
             g.addWidget(label(k.upper(), "StatCaption"), i, 0, Qt.AlignTop)
             v = label("-", "PathLabel" if k in ("Path", "SHA-256", "MD5") else "", wrap=True)
             v.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -261,6 +261,14 @@ class SearchPage(QWidget):
             self.d["Terkait"].setText(f"{h.ref}" + ("  (ada di folder bukti)" if h.ref_path else "  (file tidak ditemukan)"))
         else:
             self.d["Terkait"].setText(h.context or "-")
+        dups = h.duplicates or []
+        if dups:
+            shown = "\n".join(dups[:5]) + (f"\n… dan {len(dups) - 5} lainnya" if len(dups) > 5 else "")
+            self.d["Identik"].setText(f"{len(dups)} file lain isinya sama persis (tidak diekstrak ulang):\n{shown}")
+            self.d["Identik"].setToolTip("\n".join(dups))
+        else:
+            self.d["Identik"].setText("-")
+            self.d["Identik"].setToolTip("")
         self.d["Path"].setText(h.path)
         self.d["SHA-256"].setText(h.sha256 or "-")
         self.d["MD5"].setText(h.md5 or "-")

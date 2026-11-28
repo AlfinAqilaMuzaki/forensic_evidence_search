@@ -18,7 +18,7 @@ from typing import Callable, Optional
 
 from . import AUTHOR, REPO_URL, TOOL_NAME, TOOL_VERSION, fconfig
 from .extractors import (
-    Engines, StopRequested, extract_document, extract_image, extract_video_frames,
+    Engines, StopRequested, extract_document, extract_image, extract_video_frames, image_too_small,
     fmt_ts, hash_file, kind_from_ext, probe_media, sniff_kind, transcribe,
 )
 from .store import CaseStore, now_text
@@ -40,6 +40,9 @@ class ExtractOptions:
     video_asr: bool = True
     pdf_ocr: bool = True
     retry_failed: bool = False
+    dedupe: bool = True            # file isi identik (SHA-256 sama) diekstrak sekali saja
+    skip_small: bool = True        # lewati gambar sangat kecil (ikon/thumbnail)
+    min_image_side: int = 64       # px: sisi terpanjang di bawah ini dianggap ikon/thumbnail
 
     def as_json(self) -> str:
         d = dict(self.__dict__)
@@ -55,6 +58,8 @@ class RunStats:
     missing: int = 0
     processed: int = 0
     errors: int = 0
+    duplicates: int = 0
+    skipped: int = 0
     stopped: bool = False
     elapsed: float = 0.0
 
@@ -97,7 +102,8 @@ class CaseProcessor:
                     # File berubah sejak terakhir di-hash -> catat & proses ulang
                     self.store.delete_segments(fid)
                     self.store.update_file(fid, size=s.st_size, mtime=s.st_mtime, status="pending",
-                                           sha256=None, md5=None, error=None, n_segments=0)
+                                           sha256=None, md5=None, error=None, n_segments=0, dup_of=None)
+                    self.store.release_duplicates_of(fid)
                     self.store.audit("FILE_BERUBAH", f"{full} (ukuran/waktu berubah sejak scan sebelumnya)")
                     st.changed += 1
                     continue
@@ -138,84 +144,283 @@ class CaseProcessor:
 
     # ---------------------------------------------------------------- run
     def run(self, opts: ExtractOptions, log: LogCb, progress: ProgressCb, should_stop) -> RunStats:
+        """Fase: scan -> hash paralel -> deteksi duplikat -> ekstraksi (dokumen/DB, OCR foto paralel,
+        audio/video di GPU/CPU). Bisa dihentikan & dilanjutkan kapan saja."""
+        from .hwinfo import detect
+
         t0 = time.time()
+        hw = detect()
+        log(f"Mesin: {hw.describe()}")
         crashed = self.store.reset_crashed()
         if crashed:
             log(f"{crashed} file ditandai 'crash' dari sesi sebelumnya (dilewati).")
         if opts.retry_failed:
             n = self.store.requeue_failed()
             log(f"{n} file error/crash dijadwalkan ulang.")
+        self.store.requeue_orphan_duplicates()
 
         st = self.scan(log, progress, should_stop)
         if st.stopped:
             return st
 
         todo = self.store.files_to_process(opts.kinds)
-        self.store.audit("MULAI_EKSTRAKSI", f"{len(todo)} file, opsi={opts.as_json()}")
-        log(f"Akan diproses: {len(todo)} file "
-            f"({', '.join(fconfig.KIND_LABEL[k] for k in sorted(opts.kinds))}).")
+        self.store.audit("MULAI_EKSTRAKSI", f"{len(todo)} file, opsi={opts.as_json()}, mesin={hw.describe()}")
+        log(f"Akan diproses: {len(todo)} file ({', '.join(fconfig.KIND_LABEL[k] for k in sorted(opts.kinds))}).")
 
+        # ---- Fase 1: hash SHA-256/MD5 paralel (I/O disk)
+        if not self._hash_all(todo, hw.io_threads, log, progress, should_stop):
+            st.stopped = True
+            return self._finish(st, t0)
+        todo = [r for r in todo if r.get("status") != "error"]
+
+        # ---- Fase 2: duplikat (isi identik / SHA-256 sama) diekstrak sekali saja
+        if opts.dedupe:
+            todo = self._mark_duplicates(todo, log, st)
+
+        # ---- Fase 3: ekstraksi
         engines = Engines(opts.whisper_model, opts.language, log=log)
-        total = len(todo)
-        t_start = time.time()
-        for i, rec in enumerate(todo, 1):
-            if should_stop():
+        self._total, self._done, self._t_start = len(todo), 0, time.time()
+        images = [r for r in todo if r["kind"] == "image"]
+        media = [r for r in todo if r["kind"] in ("audio", "video")]
+        others = [r for r in todo if r["kind"] not in ("image", "audio", "video")]
+        for group in (others,):
+            for rec in group:
+                if should_stop():
+                    st.stopped = True
+                    return self._finish(st, t0)
+                if not self._process_one(rec, opts, engines, log, progress, should_stop, st):
+                    st.stopped = True
+                    return self._finish(st, t0)
+        if images:
+            remaining = images
+            if hw.ocr_workers > 1 and len(images) >= 8:
+                res = self._ocr_parallel(images, opts, hw, log, progress, should_stop, st)
+                if res is False:
+                    st.stopped = True
+                    return self._finish(st, t0)
+                remaining = res  # [] bila semua selesai; sisa foto bila pool paralel rusak
+            for rec in remaining:
+                if should_stop() or not self._process_one(rec, opts, engines, log, progress, should_stop, st):
+                    st.stopped = True
+                    return self._finish(st, t0)
+        for rec in media:
+            if should_stop() or not self._process_one(rec, opts, engines, log, progress, should_stop, st):
                 st.stopped = True
                 break
-            fid = rec["id"]
-            path = rec["path"]
-            label = f"[{fconfig.KIND_LABEL.get(rec['kind'], rec['kind'])}] {rec['name']}"
-            done_before = i - 1
-            eta = ""
-            if done_before:
-                per = (time.time() - t_start) / done_before
-                eta = f" | sisa ~{fmt_ts(per * (total - done_before))}"
+        return self._finish(st, t0)
 
-            def sub(msg: str, _i=i, _label=label, _eta=eta):
-                progress(_i - 1, total, f"{_label} - {msg}{_eta}")
-
-            sub("hash SHA-256/MD5")
-            self.store.update_file(fid, status="processing")
-            self.store.commit()
-            try:
-                if not os.path.exists(path):
-                    raise FileNotFoundError("file tidak ada lagi di folder bukti")
-                sha, md5 = hash_file(path, should_stop)
-                self.store.update_file(fid, sha256=sha, md5=md5, hashed_at=time.time())
-                segs, duration = self._extract(rec, opts, engines, should_stop, sub)
-                for s in segs:
-                    s["norm"] = normalize(s["text"])
-                segs = [s for s in segs if s["norm"]]
-                self.store.delete_segments(fid)
-                self.store.add_segments(fid, segs)
-                txt_rel = self._write_extract_txt(rec, sha, md5, segs)
-                self.store.update_file(
-                    fid, status="done", error=None, n_segments=len(segs),
-                    n_chars=sum(len(s["text"]) for s in segs), duration=duration,
-                    processed_at=time.time(), extract_txt=txt_rel, options=opts.as_json())
-                self.store.commit()
-                st.processed += 1
-                if segs:
-                    log(f"  OK {label}: {len(segs)} segmen teks")
-            except StopRequested:
-                self.store.update_file(fid, status="pending")
-                self.store.commit()
-                st.stopped = True
-                log(f"  Dihentikan saat memproses {label} (akan diulang saat dilanjutkan).")
-                break
-            except Exception as exc:  # noqa: BLE001
-                logger.exception("Gagal memproses %s", path)
-                self.store.update_file(fid, status="error", error=f"{type(exc).__name__}: {exc}"[:1000],
-                                       processed_at=time.time())
-                self.store.commit()
-                st.errors += 1
-                log(f"  [ERROR] {label}: {exc}")
-            progress(i, total, f"{label} selesai{eta}")
-
+    def _finish(self, st: RunStats, t0: float) -> RunStats:
         st.elapsed = time.time() - t0
         self.store.audit("SELESAI_EKSTRAKSI" if not st.stopped else "EKSTRAKSI_DIHENTIKAN",
-                         f"diproses={st.processed} error={st.errors} durasi={st.elapsed:.0f}s")
+                         f"diproses={st.processed} duplikat={st.duplicates} dilewati={st.skipped} "
+                         f"error={st.errors} durasi={st.elapsed:.0f}s")
         return st
+
+    # ---------------------------------------------------------- fase hash
+    def _hash_all(self, todo: list[dict], threads: int, log, progress, should_stop) -> bool:
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+
+        need = [r for r in todo if not r.get("sha256")]
+        if not need:
+            return True
+        log(f"Fase 1/3: menghitung hash SHA-256/MD5 {len(need)} file ({threads} thread paralel)...")
+
+        def job(rec):
+            if not os.path.exists(rec["path"]):
+                raise FileNotFoundError("file tidak ada lagi di folder bukti")
+            return hash_file(rec["path"], should_stop)
+        done = 0
+        with ThreadPoolExecutor(max_workers=threads) as ex:
+            futs = {ex.submit(job, r): r for r in need}
+            for fut in as_completed(futs):
+                rec = futs[fut]
+                done += 1
+                try:
+                    sha, md5 = fut.result()
+                    rec["sha256"], rec["md5"] = sha, md5
+                    self.store.update_file(rec["id"], sha256=sha, md5=md5, hashed_at=time.time())
+                except StopRequested:
+                    pass
+                except Exception as exc:  # noqa: BLE001
+                    rec["status"] = "error"
+                    self.store.update_file(rec["id"], status="error", error=f"{type(exc).__name__}: {exc}"[:1000])
+                if done % 200 == 0 or done == len(need):
+                    self.store.commit()
+                    progress(done, len(need), f"hash SHA-256/MD5 {done}/{len(need)}")
+                if should_stop():
+                    ex.shutdown(cancel_futures=True)
+                    self.store.commit()
+                    return False
+        self.store.commit()
+        return True
+
+    # ------------------------------------------------------- fase duplikat
+    def _mark_duplicates(self, todo: list[dict], log, st: RunStats) -> list[dict]:
+        canon: dict[str, dict] = {}
+        for fid, path, name, sha in self.store.conn.execute(
+                "SELECT id, path, name, sha256 FROM files WHERE status='done' AND sha256 IS NOT NULL"):
+            canon.setdefault(sha, {"id": fid, "path": path, "name": name})
+        keep, groups = [], 0
+        # File yang DIPAKAI per kelompok identik: yang sudah diekstrak sebelumnya, selain itu file dengan
+        # waktu modifikasi PALING LAMA (kemungkinan file asli), lalu path alfabetis bila sama.
+        for rec in sorted(todo, key=lambda r: (r.get("mtime") or 0, r["path"])):
+            sha = rec.get("sha256")
+            orig = canon.get(sha) if sha else None
+            if orig is None:
+                if sha:
+                    canon[sha] = {"id": rec["id"], "path": rec["path"], "name": rec["name"]}
+                keep.append(rec)
+                continue
+            if orig.get("count") is None:
+                orig["count"] = 0
+                groups += 1
+            orig["count"] += 1
+            self.store.update_file(rec["id"], status="duplicate", dup_of=orig["id"], n_segments=0,
+                                   processed_at=time.time(),
+                                   error=f"Duplikat: isi identik (SHA-256 sama) dengan ID {orig['id']} "
+                                         f"\"{orig['name']}\" yang dipakai untuk ekstraksi ({orig['path']})")
+            st.duplicates += 1
+        self.store.commit()
+        if st.duplicates:
+            log(f"Fase 2/3: {st.duplicates} file DUPLIKAT (isi identik) dalam {groups} kelompok -> cukup diekstrak "
+                f"sekali. Rincian: Inventaris -> filter DUPLIKAT / LAPORAN DUPLIKAT.")
+            self.store.audit("DUPLIKAT_TERDETEKSI", f"{st.duplicates} file duplikat dalam {groups} kelompok")
+        else:
+            log("Fase 2/3: tidak ada file duplikat.")
+        # urutan ekstraksi tetap: dokumen -> database -> foto -> audio -> video (kecil dulu)
+        keep.sort(key=lambda r: (fconfig.KIND_ORDER.get(r["kind"], 9), r["size"] or 0))
+        return keep
+
+    # ---------------------------------------------------------- ekstraksi
+    def _tick(self, progress, label: str, msg: str) -> None:
+        eta = ""
+        if self._done:
+            per = (time.time() - self._t_start) / self._done
+            eta = f" | sisa ~{fmt_ts(per * (self._total - self._done))}"
+        progress(self._done, self._total, f"{label} - {msg}{eta}")
+
+    def _save(self, rec: dict, segs: list[dict], duration, opts: ExtractOptions, log, st: RunStats,
+              skip: Optional[str] = None) -> None:
+        fid = rec["id"]
+        label = f"[{fconfig.KIND_LABEL.get(rec['kind'], rec['kind'])}] {rec['name']}"
+        if skip:
+            self.store.update_file(fid, status="skipped", error=skip, n_segments=0, processed_at=time.time())
+            self.store.commit()
+            st.skipped += 1
+            return
+        for s in segs:
+            s["norm"] = normalize(s["text"])
+        segs = [s for s in segs if s["norm"]]
+        self.store.delete_segments(fid)
+        self.store.add_segments(fid, segs)
+        txt_rel = self._write_extract_txt(rec, rec.get("sha256") or "", rec.get("md5") or "", segs)
+        self.store.update_file(fid, status="done", error=None, n_segments=len(segs),
+                               n_chars=sum(len(s["text"]) for s in segs), duration=duration,
+                               processed_at=time.time(), extract_txt=txt_rel, options=opts.as_json())
+        self.store.commit()
+        st.processed += 1
+        if segs:
+            log(f"  OK {label}: {len(segs)} segmen teks")
+
+    def _fail(self, rec: dict, exc, log, st: RunStats) -> None:
+        self.store.update_file(rec["id"], status="error", error=str(exc)[:1000], processed_at=time.time())
+        self.store.commit()
+        st.errors += 1
+        log(f"  [ERROR] [{fconfig.KIND_LABEL.get(rec['kind'], rec['kind'])}] {rec['name']}: {exc}")
+
+    def _process_one(self, rec, opts, engines, log, progress, should_stop, st) -> bool:
+        """Proses satu file di proses utama. False = dihentikan pengguna."""
+        label = f"[{fconfig.KIND_LABEL.get(rec['kind'], rec['kind'])}] {rec['name']}"
+
+        def sub(msg: str):
+            self._tick(progress, label, msg)
+        self.store.update_file(rec["id"], status="processing")
+        self.store.commit()
+        try:
+            if not os.path.exists(rec["path"]):
+                raise FileNotFoundError("file tidak ada lagi di folder bukti")
+            skip = image_too_small(rec["path"], opts.min_image_side if opts.skip_small else 0) \
+                if rec["kind"] == "image" else None
+            if skip:
+                self._save(rec, [], None, opts, log, st, skip=skip)
+            else:
+                segs, duration = self._extract(rec, opts, engines, should_stop, sub)
+                self._save(rec, segs, duration, opts, log, st)
+        except StopRequested:
+            self.store.update_file(rec["id"], status="pending")
+            self.store.commit()
+            log(f"  Dihentikan saat memproses {label} (akan diulang saat dilanjutkan).")
+            return False
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Gagal memproses %s", rec["path"])
+            self._fail(rec, f"{type(exc).__name__}: {exc}", log, st)
+        self._done += 1
+        self._tick(progress, label, "selesai")
+        return True
+
+    def _ocr_parallel(self, images, opts, hw, log, progress, should_stop, st):
+        """OCR ribuan foto di beberapa proses paralel (jumlah sesuai CPU & RAM).
+        Hasil: False = dihentikan pengguna; list = foto yang belum selesai (kosong bila semua selesai).
+        Bila proses paralel rusak (RAM habis, proses dimatikan antivirus, dll), sisa foto
+        dikembalikan agar diproses berurutan - tidak ada foto yang tertinggal."""
+        import multiprocessing as mp
+        from concurrent.futures import ProcessPoolExecutor, as_completed
+        from concurrent.futures.process import BrokenProcessPool
+
+
+        log(f"OCR foto paralel: {hw.ocr_workers} proses x {hw.ocr_threads} thread untuk {len(images)} foto "
+            f"(menyesuaikan CPU {hw.cpu_logical} thread & RAM {hw.ram_gb:.0f} GB)...")
+        min_side = opts.min_image_side if opts.skip_small else 0
+        by_id = {r["id"]: r for r in images}
+        finished: set[int] = set()
+        ctx = mp.get_context("spawn")
+        try:
+            return self._ocr_pool_loop(images, opts, hw, log, progress, should_stop, st, min_side, by_id,
+                                       finished, ctx, ProcessPoolExecutor, as_completed)
+        except BrokenProcessPool as exc:
+            rest = [r for r in images if r["id"] not in finished]
+            log(f"  [PERINGATAN] OCR paralel berhenti ({exc}); {len(rest)} foto sisanya diproses berurutan.")
+            self.store.audit("OCR_PARALEL_FALLBACK", f"{len(rest)} foto diproses berurutan: {exc}")
+            return rest
+
+    def _ocr_pool_loop(self, images, opts, hw, log, progress, should_stop, st, min_side, by_id, finished, ctx,
+                       ProcessPoolExecutor, as_completed):
+        from .ocr_pool import init_worker, ocr_image_task
+
+        with ProcessPoolExecutor(max_workers=hw.ocr_workers, mp_context=ctx, initializer=init_worker,
+                                 initargs=(hw.ocr_threads,)) as ex:
+            # kirim bertahap agar STOP cepat berlaku dan memori antrean kecil
+            pending = {}
+            it = iter(images)
+            window = hw.ocr_workers * 3
+
+            def fill():
+                while len(pending) < window:
+                    r = next(it, None)
+                    if r is None:
+                        return
+                    pending[ex.submit(ocr_image_task, r["id"], r["path"], min_side)] = r["id"]
+            fill()
+            while pending:
+                if should_stop():
+                    ex.shutdown(wait=False, cancel_futures=True)
+                    self.store.commit()
+                    log("  OCR paralel dihentikan; foto yang belum selesai akan diproses saat dilanjutkan.")
+                    return False
+                fut = next(as_completed(list(pending)))
+                fid = pending.pop(fut)
+                res = fut.result()  # BrokenProcessPool -> ditangani pemanggil (sisa foto berurutan)
+                finished.add(fid)
+                rec = by_id.get(res.get("file_id"))
+                if rec is not None:
+                    if res.get("error"):
+                        self._fail(rec, res["error"], log, st)
+                    else:
+                        self._save(rec, res["segs"], None, opts, log, st, skip=res.get("skip"))
+                    self._done += 1
+                    self._tick(progress, f"[Foto] {rec['name']}", "selesai")
+                fill()
+        return []
 
     def _extract(self, rec: dict, opts: ExtractOptions, engines: Engines, should_stop, sub):
         path, kind = rec["path"], rec["kind"]

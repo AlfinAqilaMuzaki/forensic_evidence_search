@@ -49,6 +49,7 @@ def _install_error_handler() -> None:
 def run_selftest() -> int:
     import time
     import traceback
+    from pathlib import Path
 
     lines: list[str] = []
 
@@ -115,7 +116,45 @@ def run_selftest() -> int:
         model = eng.asr_model()
         segs, info = model.transcribe(np.zeros(16000, dtype=np.float32), language="id", vad_filter=True)
         list(segs)
-        return f"model=base bahasa={info.language}"
+        return f"model=base bahasa={info.language} perangkat={eng.asr_device.upper()}"
+
+    def hardware():
+        from app.forensic.hwinfo import detect
+
+        return detect().describe()
+
+    def ocr_parallel():
+        import tempfile
+        from concurrent.futures import ProcessPoolExecutor
+        import multiprocessing as mp
+
+        from PIL import Image, ImageDraw, ImageFont
+
+        from app.forensic.ocr_pool import init_worker, ocr_image_task
+
+        d = Path(tempfile.mkdtemp(prefix="selftest_", dir=str(DATA_ROOT)))
+        try:
+            f = ImageFont.truetype("C:/Windows/Fonts/arial.ttf", 48)
+        except OSError:
+            f = ImageFont.load_default()
+        paths = []
+        for i in range(2):
+            im = Image.new("RGB", (800, 160), "white")
+            ImageDraw.Draw(im).text((20, 50), f"uji paralel {i}", font=f, fill="black")
+            paths.append(str(d / f"t{i}.png"))
+            im.save(paths[-1])
+        try:
+            with ProcessPoolExecutor(2, mp_context=mp.get_context("spawn"), initializer=init_worker,
+                                     initargs=(2,)) as ex:
+                res = list(ex.map(ocr_image_task, [1, 2], paths, [0, 0]))
+        finally:
+            import shutil
+
+            shutil.rmtree(d, ignore_errors=True)
+        texts = [r["segs"][0]["text"] if r["segs"] else r.get("error") for r in res]
+        if not all(t and "uji" in t.lower() for t in texts):
+            raise RuntimeError(f"hasil OCR paralel tidak sesuai: {texts}")
+        return f"2 proses OK: {texts}"
 
     def tools():
         found = {t: fconfig.find_tool(t) for t in ("ffmpeg", "ffprobe", "ffplay")}
@@ -144,6 +183,8 @@ def run_selftest() -> int:
     check("Model CLIP (foto mirip)", clip)
     check("Model EasyOCR (OCR)", ocr)
     check("Model Whisper (transkrip)", whisper)
+    check("Deteksi hardware & mode percepatan", hardware)
+    check("OCR paralel (multiprocessing)", ocr_parallel)
     out("SELFTEST PASSED" if ok_all else "SELFTEST FAILED")
     try:
         (DATA_ROOT / "selftest_log.txt").write_text("\n".join(lines), encoding="utf-8")
@@ -153,6 +194,16 @@ def run_selftest() -> int:
 
 
 if __name__ == "__main__":
+    # Wajib untuk OCR paralel (multiprocessing) di dalam EXE: proses pekerja tidak membuka GUI.
+    import multiprocessing
+
+    multiprocessing.freeze_support()
+    try:  # DLL GPU (Paket GPU / CUDA Toolkit) didaftarkan sebelum library AI dimuat
+        from app.forensic.hwinfo import add_gpu_dll_dirs
+
+        add_gpu_dll_dirs()
+    except Exception:  # noqa: BLE001
+        pass
     if "--selftest" in sys.argv:
         sys.exit(run_selftest())
     _install_error_handler()

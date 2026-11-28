@@ -20,7 +20,7 @@ modul ini menemukan foto yang sama atau mirip di dalam folder bukti, walaupun fo
 itu sudah di-crop, di-resize, dikompres, di-screenshot, diberi watermark, atau
 diganti namanya.
 
-> **Versi:** 2.4.1 &nbsp;•&nbsp; **Platform:** Windows 10/11 64-bit &nbsp;•&nbsp;
+> **Versi:** 2.5.0 &nbsp;•&nbsp; **Platform:** Windows 10/11 64-bit &nbsp;•&nbsp;
 > **Mode:** 100% offline (tidak ada data yang dikirim ke internet) &nbsp;•&nbsp;
 > **Pembuat:** Alfin Aqila Muzaki
 
@@ -51,8 +51,9 @@ Di bagian **Assets**, unduh **SEMUA** file installer, lalu simpan **di folder ya
    **More info** lalu **Run anyway**. Peringatan ini muncul karena installer belum
    memiliki sertifikat tanda tangan digital berbayar, bukan karena berbahaya.
    Sumber resmi installer hanya repository di atas.
-3. Klik **Lanjut**. Di halaman lokasi instalasi, Anda boleh memilih drive lain yang
-   ruangnya lebih lega (contoh `D:\Cyber Forensic Evidence Search`).
+3. Klik **Lanjut**. Lokasi instalasi otomatis memakai **drive D:** bila ada dan ruangnya cukup
+   (`D:\Cyber Forensic Evidence Search`), karena hasil analisis juga disimpan di sana. Lokasi
+   tetap bisa diganti lewat tombol **Pilih...**.
 4. Pastikan **Buat ikon di Desktop** tercentang, lalu klik **Lanjut**, **Pasang**, dan **Selesai**.
    Instalasi tidak memerlukan hak administrator.
 
@@ -67,6 +68,16 @@ Buka aplikasi lewat ikon **Cyber Forensic Evidence Search** di **Desktop** atau 
 | RAM | Minimal 8 GB (disarankan 16 GB) |
 | Internet | **Tidak perlu**, aplikasi berjalan 100% offline |
 | Laporan PDF | Memakai Microsoft Edge (sudah ada di Windows 10/11) |
+
+**Percepat dengan GPU NVIDIA (opsional).** Bila komputer punya kartu grafis NVIDIA, unduh juga
+`CyberForensicEvidenceSearch-GPU-Pack-v<versi>.exe` (+ file `.bin`-nya) dari halaman Releases,
+lalu jalankan setelah aplikasi utama terpasang. Transkrip suara & video menjadi ± 3× lebih cepat
+(lihat [Kecepatan & hardware](#10-kecepatan-hardware--skala-hasil-pengukuran)).
+
+**Update ke versi baru.** Buka **TENTANG → CEK UPDATE**. Bila ada versi baru, aplikasi membuka
+halaman download; unduh Setup baru lalu jalankan (Lanjut → Pasang → Selesai). Lokasi instalasi
+lama dipakai otomatis, dan **data analisis serta paket bukti diamankan tetap utuh**. Cek update
+adalah satu-satunya fitur yang memakai internet, dan hanya berjalan saat tombolnya ditekan.
 
 **Uninstall:** *Settings → Apps → Installed apps → Cyber Forensic Evidence Search → Uninstall*.
 Folder `DATA_ANALISIS` (hasil analisis dan paket bukti) **tidak** ikut terhapus, supaya
@@ -88,7 +99,7 @@ tidak ada bukti yang hilang. Hapus folder itu secara manual bila sudah tidak dip
 7. [Instalasi dari GitHub (langkah demi langkah)](#7-instalasi-dari-github-langkah-demi-langkah)
 8. [Cara menggunakan](#8-cara-menggunakan)
 9. [Cara melihat & membaca hasil](#9-cara-melihat--membaca-hasil)
-10. [Kinerja & skala (hasil pengukuran)](#10-kinerja--skala-hasil-pengukuran)
+10. [Kecepatan, hardware & skala](#10-kecepatan-hardware--skala-hasil-pengukuran)
 11. [Tema tampilan](#11-tema-tampilan)
 12. [Membuat versi EXE & installer (untuk developer)](#12-membuat-versi-exe--installer-untuk-developer)
 13. [Pengujian](#13-pengujian)
@@ -686,31 +697,61 @@ HAY TOLONG LAKUKAN PENYERANGAN ITU
 
 ---
 
-## 10. Kinerja & skala (hasil pengukuran)
+## 10. Kecepatan, hardware & skala (hasil pengukuran)
 
-Diukur pada laptop Windows 11, CPU 12 thread, tanpa GPU:
+### 10.1 Aplikasi menyesuaikan diri dengan komputer
 
-| Pengujian | Hasil |
-|---|---|
-| 3.000 file dokumen: scan + hash + ekstraksi + simpan | **13 ms/file** (± 40 detik total) |
-| Menjalankan ulang tanpa ada file berubah (incremental) | **0,1 detik** |
-| Pencarian FUZZY pada **500.000 segmen teks** (setara ribuan video/audio) | **± 4 detik**, 25/25 kalimat uji ditemukan |
-| Pencarian FRASA PERSIS pada 500.000 segmen | **0,2 detik** |
-| 1.144 screenshot (pengujian nyata) | OCR ± 1 detik/foto, index foto mirip 63 detik |
+Saat dibuka, aplikasi mendeteksi CPU, RAM, dan GPU, lalu mengatur dirinya sendiri. Hasil
+deteksi tampil di modul **01 Ekstraksi**, baris **MESIN**, misalnya:
+`CPU 6 core / 12 thread • RAM 32 GB • GPU: NVIDIA GeForce GTX 1650 (dipakai: transkrip) • OCR: 3 proses paralel • Transkrip: CUDA`
 
-Perkiraan waktu ekstraksi media (CPU):
+| Komponen komputer | Yang terjadi otomatis | Efek |
+|---|---|---|
+| **CPU lebih banyak core** | OCR foto dijalankan di beberapa proses paralel, satu proses per 2 core fisik (maksimal 8) | 6 core → 3 proses, 8 core → 4, 16 core → 8. Makin banyak core, makin cepat |
+| **RAM lebih besar** | Jumlah proses OCR dibatasi RAM bebas (± 1,3 GB per proses), sehingga PC tidak kehabisan memori | PC dengan RAM kecil tetap stabil; RAM besar dipakai penuh |
+| **GPU NVIDIA** | Transkrip suara & video (Whisper) otomatis berjalan di GPU. Bila GPU bermasalah, otomatis kembali ke CPU | **3,2× lebih cepat** bahkan pada GTX 1650 (GPU kelas pemula); GPU lebih kuat lebih cepat lagi |
+| **Disk** | Hash SHA-256/MD5 dihitung paralel (hingga 8 thread) | Fase hash jauh lebih singkat pada SSD |
+| **Laptop** | Selama ekstraksi/verifikasi/index berjalan, Windows **tidak masuk sleep** (layar tetap boleh mati). Kembali normal setelah selesai | Proses semalaman tidak terhenti diam-diam |
 
-| Jenis | Perkiraan |
-|---|---|
-| Dokumen | sangat cepat (milidetik per file) |
-| Foto / screenshot | ± 1–3 detik per foto |
-| Audio | ± 0,3–1 × durasi (model `small`), lebih cepat dengan `base` |
-| Video | transkrip suara + OCR frame. Video panjang sebaiknya memakai interval frame lebih besar |
+> **GPU NVIDIA:** komputer yang sudah memiliki CUDA Toolkit langsung memakai GPU. Komputer lain
+> cukup memasang **Paket GPU NVIDIA** (installer opsional di halaman Releases, sekali klik). Tanpa
+> GPU NVIDIA, aplikasi tetap memakai seluruh core CPU secara optimal.
 
-**Saran untuk ribuan file media:** jalankan ekstraksi di akhir hari dan biarkan berjalan
-semalaman. Proses aman dihentikan dan dilanjutkan kapan saja.
+### 10.2 Hemat waktu pada data ekstraksi HP
 
----
+| Fitur | Cara kerja | Transparansi |
+|---|---|---|
+| **Duplikat diekstrak sekali** | File yang isinya identik (hash SHA-256 sama), misalnya foto/voice note WhatsApp yang diteruskan atau disimpan ulang, cukup diproses **sekali** | Setiap duplikat berstatus **DUPLIKAT** di Inventaris dengan keterangan *"identik dengan ID x 'nama' yang dipakai untuk ekstraksi"*. Hasil pencarian menampilkan **semua lokasi** file identik (baris **IDENTIK**). Tombol **LAPORAN DUPLIKAT** membuat laporan HTML/CSV per kelompok. Laporan bukti mencantumkan file identik |
+| **File yang dipakai** | Per kelompok identik dipakai file yang sudah pernah diekstrak; bila belum ada, file dengan **waktu modifikasi paling lama** (kemungkinan file asli) | Tercantum di keterangan & Laporan Duplikat |
+| **Lewati ikon/thumbnail** | Gambar yang sisi terpanjangnya < 64 px (ikon, stiker kecil, cache thumbnail) tidak di-OCR | Status **DILEWATI** + alasannya. File tetap di-hash & tercatat. Bisa dimatikan di parameter ekstraksi |
+
+Kedua opsi aktif secara default dan bisa dimatikan di **Parameter ekstraksi**.
+
+![Inventaris: file duplikat](dokumentasi/15_inventaris_duplikat.png)
+
+
+### 10.3 Hasil pengukuran
+
+Diukur pada laptop Windows 11, CPU 6 core / 12 thread, RAM 32 GB, GPU GTX 1650:
+
+| Pengujian | Sebelum (v2.4) | Sekarang (v2.5) | Percepatan |
+|---|---|---|---|
+| OCR foto (screenshot full-HD berisi 18 baris teks) | 8,8 dtk/foto | 5,7 dtk/foto (3 proses paralel) | **1,5×** (lebih besar pada CPU dengan lebih banyak core) |
+| Transkrip audio 2 mnt 55 dtk (model *small*) | 34,4 dtk (CPU) | 10,9 dtk (GPU GTX 1650) | **3,2×** |
+| File duplikat & ikon kecil | diproses semua | tidak diproses | **100% waktunya dihemat** untuk file tersebut |
+| Scan + hash + baca dokumen | 13 ms/file | hash paralel | 1 juta dokumen ± beberapa jam |
+| Lanjutkan ulang (file selesai dilewati) | 0,1 dtk / 3.000 file | sama | — |
+| Cari FRASA PERSIS di 500.000 segmen teks | 0,2 dtk | sama | — |
+| Cari FUZZY di 500.000 segmen teks | ± 4 dtk | sama | — |
+
+> Pada data uji kecil (31 file), total waktu turun dari 61 dtk menjadi 49 dtk, karena sebagian
+> besar waktunya habis untuk memuat model AI sekali di awal. Pada data ribuan file, percepatan
+> per file di atas yang menentukan. Jumlah duplikat pada data ekstraksi HP berbeda-beda per kasus,
+> sehingga penghematannya juga bervariasi.
+
+**Saran untuk data sangat besar** (ratusan ribu hingga jutaan file): gunakan PC dengan banyak
+core CPU dan GPU NVIDIA (pasang Paket GPU), simpan bukti di SSD, dan biarkan ekstraksi berjalan
+semalaman. Proses aman dihentikan & dilanjutkan kapan saja.
 
 ## 11. Tema tampilan
 
@@ -780,6 +821,7 @@ dijalankan dengan double-click `ForensicEvidenceSearch.exe` (versi portable tanp
 | `python tests\make_forensic_dataset.py <folder>` | Membuat data uji: kalimat target di DOCX, PDF, PDF scan, TXT, XLSX, screenshot, foto berekstensi palsu, voice note MP3, video (teks di layar + suara), plus file pengecoh |
 | `python tests\make_whatsapp_dataset.py <folder>` + `python tests\validate_whatsapp.py <folder> <hasil> [base\|small]` | Export chat Android/iPhone, `msgstore.db` skema baru & lama + kontak `wa.db`, `ChatStorage.sqlite`, SQLite umum, **isi file `-wal`**, voice note `.opus` terhubung ke chat, `.crypt15` terdeteksi, dan folder bukti tidak berubah (15 pemeriksaan; jalankan dengan model `small`) |
 | `python tests\make_social_dataset.py <folder>` + `python tests\validate_social.py <folder> <hasil>` | 25 sumber dari 15 platform (export akun & database HP), perbaikan encoding Meta, Signal terenkripsi terdeteksi, file pengecoh tidak muncul, folder bukti tidak berubah |
+| `python tests\validate_speed.py <bukti> <hasil>` | Hash paralel, deteksi duplikat & file yang dipakai, lewati ikon kecil, OCR paralel, transkrip GPU/CPU otomatis, folder bukti tidak berubah |
 | `python tests\validate_forensic.py <bukti> <hasil> [base\|small]` | Ekstraksi end-to-end, ketiga mode pencarian, deteksi false positive, pengamanan bukti, verifikasi hash, dan **memastikan folder bukti tidak berubah** |
 | `python tests\scale_test.py <folder> 3000 500000` | Uji skala: ribuan file nyata + ratusan ribu segmen teks |
 | `python tests\validate.py` | Validasi modul foto mirip (8 varian near-duplicate vs 40 distractor) |
@@ -1035,7 +1077,7 @@ hanya melihat satu angka gabungan.
 |---|---|
 | **Pembuat** | **Alfin Aqila Muzaki** |
 | **Repository resmi** | <https://github.com/AlfinAqilaMuzaki/forensic_evidence_search> |
-| **Versi** | 2.4.1 |
+| **Versi** | 2.5.0 |
 
 Cyber Forensic Evidence Search dirancang dan dikembangkan oleh **Alfin Aqila Muzaki**.
 Identitas pembuat dan alamat repository resmi ikut tercantum di aplikasi, di setiap
@@ -1047,6 +1089,6 @@ silakan disampaikan melalui menu **Issues** di repository tersebut.
 
 ---
 
-*Cyber Forensic Evidence Search v2.4.1 — dibuat oleh Alfin Aqila Muzaki —
+*Cyber Forensic Evidence Search v2.5.0 — dibuat oleh Alfin Aqila Muzaki —
 <https://github.com/AlfinAqilaMuzaki/forensic_evidence_search>. Alat bantu forensik
 digital; hasil pengenalan otomatis wajib diverifikasi oleh pemeriksa.*

@@ -30,6 +30,7 @@ def page_header(title: str, sub: str) -> QWidget:
 
 class ExtractPage(QWidget):
     restart_requested = Signal()
+    hw_ready = Signal(str)
 
     def __init__(self, state: AppState):
         super().__init__()
@@ -44,6 +45,10 @@ class ExtractPage(QWidget):
         self._build()
         state.evidence_changed.connect(self._on_evidence)
         state.data_changed.connect(self.refresh_stats)
+        self.hw_ready.connect(lambda t: self.hw_lbl.setText("MESIN: " + t))
+        import threading
+
+        threading.Thread(target=self._detect_hw, daemon=True).start()
         self._timer = QTimer(self)
         self._timer.setInterval(3000)
         self._timer.timeout.connect(self.refresh_stats)
@@ -71,6 +76,8 @@ class ExtractPage(QWidget):
             "error": StatCard("Gagal", "error", "bad"),
             "segments": StatCard("Segmen teks", "text"),
             "mismatch": StatCard("Ekstensi disamarkan", "warn", "warn"),
+            "duplicate": StatCard("Duplikat (identik)", "list", "muted"),
+            "skipped": StatCard("Dilewati (ikon/kecil)", "eye", "muted"),
         }
         self._grid, self._cols = grid, 0
         self._relayout_stats(6)
@@ -121,6 +128,15 @@ class ExtractPage(QWidget):
         self.chk_pdf_ocr = QCheckBox("OCR halaman PDF hasil scan")
         self.chk_pdf_ocr.setChecked(True)
         self.chk_retry = QCheckBox("Ulangi file yang sebelumnya gagal")
+        self.chk_dedupe = QCheckBox("Duplikat diekstrak sekali saja (isi identik / SHA-256 sama)")
+        self.chk_dedupe.setChecked(True)
+        self.chk_dedupe.setToolTip("File yang isinya persis sama (hash SHA-256 sama) cukup diproses sekali. "
+                                   "Semua lokasinya tetap tercatat & ditampilkan di hasil pencarian, "
+                                   "Inventaris (status DUPLIKAT), dan LAPORAN DUPLIKAT.")
+        self.chk_small = QCheckBox("Lewati gambar sangat kecil (ikon/thumbnail < 64 px)")
+        self.chk_small.setChecked(True)
+        self.chk_small.setToolTip("Gambar yang sisi terpanjangnya < 64 px (ikon, stiker kecil, thumbnail cache) "
+                                  "tidak di-OCR. Tetap di-hash & tercatat di Inventaris (status DILEWATI).")
         rows = (("Model transkrip", self.cmb_model), ("Bahasa suara", self.cmb_lang),
                 ("Ambil frame video tiap", self.spin_interval))
         for i, (t, w) in enumerate(rows):
@@ -128,6 +144,8 @@ class ExtractPage(QWidget):
             g.addWidget(w, 6 + i, 1)
         g.addWidget(self.chk_pdf_ocr, 9, 0, 1, 2)
         g.addWidget(self.chk_retry, 10, 0, 1, 2)
+        g.addWidget(self.chk_dedupe, 11, 0, 1, 2)
+        g.addWidget(self.chk_small, 12, 0, 1, 2)
         g.setColumnStretch(1, 1)
         pc.body.addLayout(g)
         pc.body.addStretch(1)
@@ -138,6 +156,10 @@ class ExtractPage(QWidget):
         self.phase = label("ANALISIS BARU — pilih FOLDER BUKTI di atas, atau buka analisis lama lewat RIWAYAT",
                            "CardHint", wrap=True)
         sc.body.addWidget(self.phase)
+        self.hw_lbl = label("Mendeteksi CPU / RAM / GPU…", "PathLabel", wrap=True)
+        self.hw_lbl.setToolTip("Kecepatan menyesuaikan komputer: CPU lebih banyak core -> OCR paralel lebih banyak; "
+                               "RAM lebih besar -> lebih banyak proses; GPU NVIDIA -> transkrip suara di GPU.")
+        sc.body.addWidget(self.hw_lbl)
         self.progress = QProgressBar()
         self.progress.setFormat("%p%")
         self.progress.setMinimumHeight(26)
@@ -192,6 +214,14 @@ class ExtractPage(QWidget):
         lc.body.addWidget(self.console)
         root.addWidget(lc, 1)
 
+    def _detect_hw(self) -> None:
+        try:
+            from ..forensic.hwinfo import detect
+
+            self.hw_ready.emit(detect().describe())
+        except Exception as exc:  # noqa: BLE001
+            self.hw_ready.emit(f"tidak terdeteksi ({exc})")
+
     def _relayout_stats(self, cols: int) -> None:
         if cols == self._cols:
             return
@@ -244,6 +274,8 @@ class ExtractPage(QWidget):
         self.stats["error"].set(by_st.get("error", 0) + by_st.get("crash", 0))
         self.stats["segments"].set(segs)
         self.stats["mismatch"].set(mism)
+        self.stats["duplicate"].set(by_st.get("duplicate", 0))
+        self.stats["skipped"].set(by_st.get("skipped", 0))
 
     def _on_busy(self, busy: bool) -> None:
         self.btn_start.setEnabled(not busy)
@@ -286,7 +318,8 @@ class ExtractPage(QWidget):
             kinds=kinds, whisper_model=self.cmb_model.currentData(), language=self.cmb_lang.currentData(),
             frame_interval=self.spin_interval.value(), video_ocr=self.chk_vid_ocr.isChecked(),
             video_asr=self.chk_vid_asr.isChecked(), pdf_ocr=self.chk_pdf_ocr.isChecked(),
-            retry_failed=self.chk_retry.isChecked())
+            retry_failed=self.chk_retry.isChecked(), dedupe=self.chk_dedupe.isChecked(),
+            skip_small=self.chk_small.isChecked())
 
     def start(self) -> None:
         if not self._need() or self.runner.busy():
@@ -302,14 +335,18 @@ class ExtractPage(QWidget):
         def job(lg, pr, stop):
             store = CaseStore(ws)  # koneksi DB khusus thread ini
             try:
-                return CaseProcessor(store, ev).run(opts, lg, pr, stop)
+                from ..forensic.keepawake import keep_awake
+
+                with keep_awake():   # laptop tidak sleep selama proses panjang
+                    return CaseProcessor(store, ev).run(opts, lg, pr, stop)
             finally:
                 store.close()
         self.runner.start(job, self._done, self._err)
 
     def _done(self, st) -> None:
         state = "DIHENTIKAN (bisa dilanjutkan)" if st.stopped else "SELESAI"
-        self.phase.setText(f"{state} — diproses {st.processed} file, gagal {st.errors}, waktu {fmt_ts(st.elapsed)[:8]}")
+        self.phase.setText(f"{state} — diproses {st.processed}, duplikat {st.duplicates} (tidak diulang), "
+                           f"dilewati {st.skipped}, gagal {st.errors}, waktu {fmt_ts(st.elapsed)[:8]}")
         self.log(f"=== EKSTRAKSI {state}: diproses={st.processed} gagal={st.errors} ===")
         if not st.stopped:
             self.progress.setValue(self.progress.maximum())
@@ -333,7 +370,10 @@ class ExtractPage(QWidget):
         def job(lg, pr, stop):
             store = CaseStore(ws)
             try:
-                return CaseProcessor(store, ev).verify_integrity(lg, pr, stop)
+                from ..forensic.keepawake import keep_awake
+
+                with keep_awake():   # laptop tidak sleep selama proses panjang
+                    return CaseProcessor(store, ev).verify_integrity(lg, pr, stop)
             finally:
                 store.close()
         self.runner.start(job, self._verify_done, self._err)

@@ -104,6 +104,9 @@ class CaseStore:
         seg_cols = [r[1] for r in self.conn.execute("PRAGMA table_info(segments)")]
         if "ref" not in seg_cols:
             self.conn.execute("ALTER TABLE segments ADD COLUMN ref TEXT")
+        file_cols = [r[1] for r in self.conn.execute("PRAGMA table_info(files)")]
+        if "dup_of" not in file_cols:
+            self.conn.execute("ALTER TABLE files ADD COLUMN dup_of INTEGER")
         self.conn.commit()
         self._lock = threading.RLock()
 
@@ -222,6 +225,21 @@ class CaseStore:
         with self._lock:
             cur = self.conn.execute(
                 "UPDATE files SET status='pending', error=NULL WHERE status IN ('error','crash')")
+            self.conn.commit()
+            return cur.rowcount
+
+    def release_duplicates_of(self, file_id: int) -> None:
+        """File asli berubah -> duplikatnya diproses ulang (tidak lagi dianggap identik)."""
+        with self._lock:
+            self.conn.execute("UPDATE files SET status='pending', dup_of=NULL, error=NULL "
+                              "WHERE status='duplicate' AND dup_of=?", (file_id,))
+
+    def requeue_orphan_duplicates(self) -> int:
+        """Duplikat yang file aslinya hilang/gagal -> diproses sendiri."""
+        with self._lock:
+            cur = self.conn.execute(
+                "UPDATE files SET status='pending', dup_of=NULL, error=NULL WHERE status='duplicate' AND "
+                "(dup_of IS NULL OR dup_of IN (SELECT id FROM files WHERE status IN ('missing','error','crash')))")
             self.conn.commit()
             return cur.rowcount
 

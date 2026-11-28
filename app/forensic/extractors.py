@@ -14,7 +14,6 @@ import hashlib
 import html
 import json
 import logging
-import os
 import re
 import shutil
 import subprocess
@@ -243,6 +242,7 @@ class Engines:
         self.language = language
         self._ocr = None
         self._asr = None
+        self.asr_device = "cpu"
         self._log = log or (lambda m: None)
 
     # -- OCR -------------------------------------------------------------
@@ -313,19 +313,38 @@ class Engines:
         return text, conf
 
     # -- ASR -------------------------------------------------------------
-    def asr_model(self):
-        if self._asr is None:
+    def asr_model(self, force_cpu: bool = False):
+        """Whisper otomatis memakai GPU NVIDIA bila tersedia; bila gagal -> CPU (semua core)."""
+        if self._asr is None or (force_cpu and self.asr_device != "cpu"):
             from faster_whisper import WhisperModel
 
-            threads = max(1, (os.cpu_count() or 4))
-            kwargs = dict(download_root=str(fconfig.WHISPER_MODEL_DIR), cpu_threads=threads)
-            try:
-                self._asr = WhisperModel(self.whisper_model, device="cpu", compute_type="int8",
-                                         local_files_only=True, **kwargs)
-            except Exception as exc:  # noqa: BLE001
-                self._log(f"Model Whisper '{self.whisper_model}' tidak ada offline ({exc}); mencoba unduh...")
-                self._asr = WhisperModel(self.whisper_model, device="cpu", compute_type="int8", **kwargs)
-            self._log(f"Model transkripsi Whisper '{self.whisper_model}' dimuat (CPU, {threads} thread).")
+            from .hwinfo import detect
+
+            hw = detect()
+            tries = []
+            if hw.whisper_device == "cuda" and not force_cpu:
+                tries.append(("cuda", hw.whisper_compute))
+            tries.append(("cpu", "int8"))
+            last = None
+            for dev, ct in tries:
+                kwargs = dict(download_root=str(fconfig.WHISPER_MODEL_DIR), device=dev, compute_type=ct,
+                              cpu_threads=hw.cpu_logical if dev == "cpu" else hw.whisper_threads)
+                try:
+                    try:
+                        self._asr = WhisperModel(self.whisper_model, local_files_only=True, **kwargs)
+                    except Exception:  # noqa: BLE001 - model belum ada offline -> coba unduh
+                        if dev != "cpu":
+                            raise
+                        self._asr = WhisperModel(self.whisper_model, **kwargs)
+                    self.asr_device = dev
+                    where = f"GPU ({hw.gpu_name})" if dev == "cuda" else f"CPU, {hw.cpu_logical} thread"
+                    self._log(f"Model transkripsi Whisper '{self.whisper_model}' dimuat di {where}.")
+                    break
+                except Exception as exc:  # noqa: BLE001
+                    last = exc
+                    self._log(f"Whisper di {dev.upper()} tidak bisa dipakai ({type(exc).__name__}); mencoba berikutnya...")
+            if self._asr is None:
+                raise RuntimeError(f"Model Whisper tidak bisa dimuat: {last}")
         return self._asr
 
 
@@ -504,6 +523,22 @@ def load_rgb(path: str) -> Optional[np.ndarray]:
         return np.array(im.convert("RGB"))
 
 
+def image_too_small(path: str, min_side: int) -> Optional[str]:
+    """Alasan dilewati bila gambar terlalu kecil untuk berisi teks terbaca (ikon/thumbnail)."""
+    if min_side <= 0:
+        return None
+    try:
+        from PIL import Image
+
+        with Image.open(path) as im:
+            w, h = im.size
+    except Exception:  # noqa: BLE001
+        return None
+    if max(w, h) < min_side:
+        return f"Dilewati: gambar terlalu kecil ({w}x{h} px < {min_side} px) - ikon/thumbnail"
+    return None
+
+
 def extract_image(path: str, engines: Engines) -> list[dict]:
     rgb = load_rgb(path)
     if rgb is None:
@@ -539,6 +574,20 @@ def probe_media(path: str) -> dict:
 
 def transcribe(path: str, engines: Engines, duration: Optional[float],
                should_stop: StopCheck, sub: SubProgress) -> list[dict]:
+    try:
+        return _transcribe(path, engines, duration, should_stop, sub)
+    except StopRequested:
+        raise
+    except Exception as exc:  # noqa: BLE001 - GPU gagal di tengah jalan (DLL/memori) -> ulang di CPU
+        if getattr(engines, "asr_device", "cpu") != "cpu" and re.search(r"(?i)cuda|cublas|cudnn|out of memory", str(exc)):
+            engines._log(f"Transkrip GPU gagal ({exc}); otomatis beralih ke CPU.")
+            engines.asr_model(force_cpu=True)
+            return _transcribe(path, engines, duration, should_stop, sub)
+        raise
+
+
+def _transcribe(path: str, engines: Engines, duration: Optional[float],
+                should_stop: StopCheck, sub: SubProgress) -> list[dict]:
     model = engines.asr_model()
     segments, info = model.transcribe(
         path,

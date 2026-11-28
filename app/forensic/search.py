@@ -45,6 +45,7 @@ class Hit:
     ref: Optional[str] = None        # file media yang dirujuk pesan chat (mis. voice note)
     ref_path: Optional[str] = None   # path file media tsb di folder bukti (bila ditemukan)
     context: Optional[str] = None    # untuk file media: pesan chat tempat file ini dikirim
+    duplicates: list = None          # path file lain yang ISINYA IDENTIK (SHA-256 sama) dgn file ini
 
     @property
     def source_label(self) -> str:
@@ -188,8 +189,27 @@ class TextSearcher:
                 match_span=locate(q, text, mode),
             ))
         self._link_chat_media(hits)
+        self._attach_duplicates(hits)
         hits.sort(key=lambda h: (-h.score, h.path, h.t_start or 0, h.page or 0))
         return hits
+
+    def _attach_duplicates(self, hits: list[Hit]) -> None:
+        """File identik (duplikat) tidak diekstrak ulang; tampilkan lokasinya di setiap temuan."""
+        ids = sorted({h.file_id for h in hits})
+        dups: dict[int, list[str]] = {}
+        for i in range(0, len(ids), 900):
+            chunk = ids[i:i + 900]
+            qs = ",".join("?" * len(chunk))
+            try:
+                rows = self.conn.execute(
+                    f"SELECT dup_of, path FROM files WHERE status='duplicate' AND dup_of IN ({qs}) ORDER BY path",
+                    chunk).fetchall()
+            except sqlite3.OperationalError:   # workspace lama tanpa kolom dup_of
+                return
+            for orig, path in rows:
+                dups.setdefault(orig, []).append(path)
+        for h in hits:
+            h.duplicates = dups.get(h.file_id, [])
 
     def _link_chat_media(self, hits: list[Hit]) -> None:
         """Hubungkan pesan chat <-> file media (voice note/foto/video) yang dikirim di chat itu."""

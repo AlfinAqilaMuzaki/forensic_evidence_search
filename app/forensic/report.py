@@ -103,6 +103,16 @@ def _highlight_html(h: Hit, ctx: int = 220) -> str:
 
 
 def _related_html(h: Hit) -> str:
+    out = ""
+    if getattr(h, "duplicates", None):
+        lst = "<br>".join(html.escape(p) for p in h.duplicates[:20])
+        more = f"<br>… dan {len(h.duplicates) - 20} lainnya" if len(h.duplicates) > 20 else ""
+        out = (f"<div class=mono style='margin-top:4px'>File IDENTIK (SHA-256 sama, {len(h.duplicates)}):"
+               f"<br>{lst}{more}</div>")
+    return out + _related_html_single(h)
+
+
+def _related_html_single(h: Hit) -> str:
     if h.ref:
         st = "ada di folder bukti" if h.ref_path else "tidak ditemukan di folder bukti"
         return f"<div class=mono style='margin-top:4px'>File terkait: {html.escape(h.ref)} ({st})</div>"
@@ -185,12 +195,12 @@ def secure_hits(store: CaseStore, hits: list[Hit], query: str, mode: str, copy_f
         w = csv.writer(fh)
         w.writerow(["No", "Skor", "Jenis File", "Sumber Teks", "Lokasi (halaman/waktu)", "Kutipan Teks",
                     "Path Asli", "SHA-256", "MD5", "Salinan Bukti", "Hash Salinan Cocok", "Cuplikan Frame",
-                    "File Terkait / Konteks Chat"])
+                    "File Terkait / Konteks Chat", "File Identik (duplikat, SHA-256 sama)"])
         for i, h, ent, frame_rel in rows:
             w.writerow([i, f"{h.score:.1f}", h.kind_label, h.source_label, _location(h), h.text,
                         h.path, h.sha256, h.md5, ent["copy"].name if ent["copy"] else "",
                         {True: "YA", False: "TIDAK", None: "-"}[ent["verified"]], frame_rel,
-                        h.ref or h.context or ""])
+                        h.ref or h.context or "", "; ".join(getattr(h, "duplicates", None) or [])])
 
     _write_manifest(out, info, f"Pencarian teks: \"{query}\" (mode {mode})",
                     [(ent["no"], ent["rec"]["path"], ent["rec"]["size"], ent["rec"]["sha256"],

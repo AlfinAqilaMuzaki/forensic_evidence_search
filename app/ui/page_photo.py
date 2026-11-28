@@ -287,7 +287,10 @@ class PhotoPage(QWidget):
 
         def job(lg, pr, stop):
             from ..indexer import Indexer
-            return Indexer(ev, idx).build(incremental=incremental, progress_cb=pr, log_cb=lg, should_stop=stop)
+            from ..forensic.keepawake import keep_awake
+
+            with keep_awake():
+                return Indexer(ev, idx).build(incremental=incremental, progress_cb=pr, log_cb=lg, should_stop=stop)
         if self.engine_holder.get("engine"):
             self.engine_holder["engine"].close()
             self.engine_holder["engine"] = None

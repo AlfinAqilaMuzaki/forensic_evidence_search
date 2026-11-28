@@ -9,7 +9,7 @@
 ; ============================================================================
 
 #define AppName      "Cyber Forensic Evidence Search"
-#define AppVersion   "2.4.1"
+#define AppVersion   "2.5.0"
 #define AppPublisher "Alfin Aqila Muzaki"
 #define AppURL       "https://github.com/AlfinAqilaMuzaki/forensic_evidence_search"
 #define AppExe       "ForensicEvidenceSearch.exe"
@@ -32,7 +32,7 @@ VersionInfoDescription={#AppName} Setup
 ; drive lain (mis. D:\) di halaman lokasi instalasi.
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
-DefaultDirName={autopf}\{#AppName}
+DefaultDirName={code:DefaultInstallDir}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 UsePreviousAppDir=yes
@@ -111,3 +111,17 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:RunNow}"; Flags: nowait postinsta
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\_tmp"
 Type: files; Name: "{app}\DATA_ANALISIS\selftest_log.txt"
+
+[Code]
+// Lokasi default: drive D:\ bila ada & ruang kosong >= 15 GB (hasil analisis juga disimpan di sana),
+// selain itu folder program pengguna di drive C:. Pengguna tetap bisa memilih lokasi lain.
+// Saat UPDATE, lokasi instalasi sebelumnya dipakai lagi (UsePreviousAppDir) -> data tetap di tempatnya.
+function DefaultInstallDir(Param: String): String;
+var
+  FreeBytes, TotalBytes: Int64;
+begin
+  Result := ExpandConstant('{autopf}\{#AppName}');
+  if DirExists('D:\') and GetSpaceOnDisk64('D:\', FreeBytes, TotalBytes) then
+    if FreeBytes >= Int64(15) * 1024 * 1024 * 1024 then
+      Result := 'D:\{#AppName}';
+end;

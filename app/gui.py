@@ -316,7 +316,38 @@ class MainWindow(QMainWindow):
             f"<p><b>Dibuat oleh:</b> {AUTHOR}<br>"
             f"<b>Sumber resmi:</b> <a href='{REPO_URL}'>{REPO_URL}</a></p>"
             f"<p style='color:gray'>Hasil OCR/transkrip otomatis wajib diverifikasi oleh pemeriksa.</p>")
+        b_upd = box.addButton("CEK UPDATE", QMessageBox.ActionRole)
+        box.addButton("TUTUP", QMessageBox.RejectRole)
         box.exec()
+        if box.clickedButton() is b_upd:
+            self.check_update()
+
+    def check_update(self) -> None:
+        """Cek versi terbaru di GitHub; bila ada, buka halaman download (Setup.exe baru)."""
+        from .ui.update import check_latest
+
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            info = check_latest()
+        finally:
+            QApplication.restoreOverrideCursor()
+        if "error" in info:
+            QMessageBox.warning(self, "Cek update", "Tidak bisa terhubung ke GitHub (komputer mungkin offline).\n\n"
+                                f"Detail: {info['error']}\n\nCek manual: {REPO_URL}/releases/latest")
+            return
+        if not info["newer"]:
+            QMessageBox.information(self, "Cek update", f"Aplikasi sudah versi terbaru (v{TOOL_VERSION}).")
+            return
+        ask = QMessageBox.question(
+            self, "Update tersedia",
+            f"Versi baru v{info['latest']} tersedia (terpasang: v{TOOL_VERSION}).\n\n"
+            "Cara update (data analisis & bukti diamankan TETAP AMAN):\n"
+            "1. Klik YES untuk membuka halaman download.\n"
+            "2. Unduh file Setup .exe + .bin, simpan di folder yang sama.\n"
+            "3. Tutup aplikasi ini, lalu jalankan Setup.exe yang baru (Lanjut → Pasang → Selesai).\n\n"
+            "Buka halaman download sekarang?")
+        if ask == QMessageBox.Yes:
+            QDesktopServices.openUrl(QUrl(info["url"]))
 
     def any_busy(self) -> bool:
         p = self.pages
