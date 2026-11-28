@@ -140,6 +140,24 @@ def detect() -> HwProfile:
     )
 
 
+def current() -> HwProfile:
+    """Profil terkini: CPU/GPU dari cache, RAM bebas & jumlah proses OCR dihitung ulang sekarang."""
+    from dataclasses import replace
+
+    hw = detect()
+    try:
+        import psutil
+
+        avail = psutil.virtual_memory().available / 2**30
+    except Exception:  # noqa: BLE001
+        return hw
+    if hw.torch_cuda:
+        return replace(hw, ram_avail_gb=avail)
+    by_ram = max(1, int((avail - 2.0) / OCR_RAM_PER_WORKER_GB))
+    workers = max(1, min(max(1, hw.cpu_physical // 2), by_ram, OCR_MAX_WORKERS))
+    return replace(hw, ram_avail_gb=avail, ocr_workers=workers, ocr_threads=max(1, hw.cpu_physical // workers))
+
+
 def frozen() -> bool:
     return bool(getattr(sys, "frozen", False))
 

@@ -234,6 +234,14 @@ class CaseStore:
             self.conn.execute("UPDATE files SET status='pending', dup_of=NULL, error=NULL "
                               "WHERE status='duplicate' AND dup_of=?", (file_id,))
 
+    def requeue_status(self, status: str) -> int:
+        """Jadwalkan ulang file berstatus tertentu (mis. opsi duplikat/lewati ikon dimatikan)."""
+        with self._lock:
+            cur = self.conn.execute("UPDATE files SET status='pending', dup_of=NULL, error=NULL WHERE status=?",
+                                    (status,))
+            self.conn.commit()
+            return cur.rowcount
+
     def requeue_orphan_duplicates(self) -> int:
         """Duplikat yang file aslinya hilang/gagal -> diproses sendiri."""
         with self._lock:

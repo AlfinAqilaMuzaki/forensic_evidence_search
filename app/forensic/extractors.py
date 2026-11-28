@@ -321,9 +321,12 @@ class Engines:
             from .hwinfo import detect
 
             hw = detect()
+            if force_cpu:
+                self._asr = None   # jangan pakai lagi model GPU yang bermasalah
             tries = []
             if hw.whisper_device == "cuda" and not force_cpu:
                 tries.append(("cuda", hw.whisper_compute))
+                tries.append(("cuda", "int8"))   # GPU lama (Pascal) tanpa float16 cepat
             tries.append(("cpu", "int8"))
             last = None
             for dev, ct in tries:

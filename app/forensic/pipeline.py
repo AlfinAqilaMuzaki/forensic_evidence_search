@@ -146,10 +146,10 @@ class CaseProcessor:
     def run(self, opts: ExtractOptions, log: LogCb, progress: ProgressCb, should_stop) -> RunStats:
         """Fase: scan -> hash paralel -> deteksi duplikat -> ekstraksi (dokumen/DB, OCR foto paralel,
         audio/video di GPU/CPU). Bisa dihentikan & dilanjutkan kapan saja."""
-        from .hwinfo import detect
+        from .hwinfo import current
 
         t0 = time.time()
-        hw = detect()
+        hw = current()   # RAM bebas & jumlah proses OCR dihitung ulang saat ekstraksi dimulai
         log(f"Mesin: {hw.describe()}")
         crashed = self.store.reset_crashed()
         if crashed:
@@ -157,18 +157,27 @@ class CaseProcessor:
         if opts.retry_failed:
             n = self.store.requeue_failed()
             log(f"{n} file error/crash dijadwalkan ulang.")
-        self.store.requeue_orphan_duplicates()
-
         st = self.scan(log, progress, should_stop)
         if st.stopped:
             return st
+        n = self.store.requeue_orphan_duplicates()   # setelah scan: file asli yang hilang/gagal sudah diketahui
+        if n:
+            log(f"{n} duplikat yang file aslinya hilang/gagal akan diproses sendiri.")
+        if not opts.dedupe:
+            n = self.store.requeue_status("duplicate")
+            if n:
+                log(f"Opsi duplikat dimatikan: {n} file DUPLIKAT diproses ulang secara terpisah.")
+        if not opts.skip_small:
+            n = self.store.requeue_status("skipped")
+            if n:
+                log(f"Opsi lewati gambar kecil dimatikan: {n} file DILEWATI akan di-OCR.")
 
         todo = self.store.files_to_process(opts.kinds)
         self.store.audit("MULAI_EKSTRAKSI", f"{len(todo)} file, opsi={opts.as_json()}, mesin={hw.describe()}")
         log(f"Akan diproses: {len(todo)} file ({', '.join(fconfig.KIND_LABEL[k] for k in sorted(opts.kinds))}).")
 
         # ---- Fase 1: hash SHA-256/MD5 paralel (I/O disk)
-        if not self._hash_all(todo, hw.io_threads, log, progress, should_stop):
+        if not self._hash_all(todo, hw.io_threads, log, progress, should_stop, st):
             st.stopped = True
             return self._finish(st, t0)
         todo = [r for r in todo if r.get("status") != "error"]
@@ -206,7 +215,17 @@ class CaseProcessor:
         for rec in media:
             if should_stop() or not self._process_one(rec, opts, engines, log, progress, should_stop, st):
                 st.stopped = True
-                break
+                return self._finish(st, t0)
+        # duplikat yang file aslinya GAGAL pada run ini -> diproses sendiri sekarang (tidak menunggu run berikutnya)
+        if self.store.requeue_orphan_duplicates():
+            again = [r for r in self.store.files_to_process(opts.kinds)]
+            if again:
+                log(f"{len(again)} duplikat diproses sendiri karena file aslinya gagal diekstrak.")
+                self._total += len(again)
+                for rec in again:
+                    if should_stop() or not self._process_one(rec, opts, engines, log, progress, should_stop, st):
+                        st.stopped = True
+                        break
         return self._finish(st, t0)
 
     def _finish(self, st: RunStats, t0: float) -> RunStats:
@@ -217,7 +236,7 @@ class CaseProcessor:
         return st
 
     # ---------------------------------------------------------- fase hash
-    def _hash_all(self, todo: list[dict], threads: int, log, progress, should_stop) -> bool:
+    def _hash_all(self, todo: list[dict], threads: int, log, progress, should_stop, st: RunStats) -> bool:
         from concurrent.futures import ThreadPoolExecutor, as_completed
 
         need = [r for r in todo if not r.get("sha256")]
@@ -241,9 +260,9 @@ class CaseProcessor:
                     self.store.update_file(rec["id"], sha256=sha, md5=md5, hashed_at=time.time())
                 except StopRequested:
                     pass
-                except Exception as exc:  # noqa: BLE001
+                except Exception as exc:  # noqa: BLE001 - mis. file terkunci / tanpa izin baca
                     rec["status"] = "error"
-                    self.store.update_file(rec["id"], status="error", error=f"{type(exc).__name__}: {exc}"[:1000])
+                    self._fail(rec, f"Gagal membaca untuk hash: {type(exc).__name__}: {exc}", log, st)
                 if done % 200 == 0 or done == len(need):
                     self.store.commit()
                     progress(done, len(need), f"hash SHA-256/MD5 {done}/{len(need)}")

@@ -188,8 +188,8 @@ class TextSearcher:
                 ref=next((r[9] for r in rows if r[9]), None),
                 match_span=locate(q, text, mode),
             ))
+        self._attach_duplicates(hits)   # dulu: nama file duplikat ikut dipakai untuk konteks chat
         self._link_chat_media(hits)
-        self._attach_duplicates(hits)
         hits.sort(key=lambda h: (-h.score, h.path, h.t_start or 0, h.page or 0))
         return hits
 
@@ -214,7 +214,12 @@ class TextSearcher:
     def _link_chat_media(self, hits: list[Hit]) -> None:
         """Hubungkan pesan chat <-> file media (voice note/foto/video) yang dikirim di chat itu."""
         refs = {Path(h.ref.replace("\\", "/")).name.lower() for h in hits if h.ref}
-        media_names = {h.name.lower() for h in hits if h.kind in ("audio", "image", "video")}
+        def names_of(h):  # nama file ini + nama semua file identiknya (duplikat)
+            return {h.name.lower()} | {Path(p).name.lower() for p in (h.duplicates or [])}
+        media_names = set()
+        for h in hits:
+            if h.kind in ("audio", "image", "video"):
+                media_names |= names_of(h)
         if not refs and not media_names:
             return
         by_name: dict[str, str] = {}
@@ -235,7 +240,7 @@ class TextSearcher:
             if h.ref:
                 h.ref_path = by_name.get(Path(h.ref.replace("\\", "/")).name.lower())
             if h.kind in ("audio", "image", "video"):
-                h.context = ctx.get(h.name.lower())
+                h.context = next((ctx[n] for n in sorted(names_of(h)) if n in ctx), None)
 
 
 def locate(q_norm: str, text: str, mode: str) -> Optional[tuple[int, int]]:

@@ -325,12 +325,19 @@ class MainWindow(QMainWindow):
     def check_update(self) -> None:
         """Cek versi terbaru di GitHub; bila ada, buka halaman download (Setup.exe baru)."""
         from .ui.update import check_latest
+        from .ui.widgets import TaskRunner
 
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            info = check_latest()
-        finally:
-            QApplication.restoreOverrideCursor()
+        if getattr(self, "_upd_runner", None) is None:
+            self._upd_runner = TaskRunner(self)
+        if self._upd_runner.busy():
+            return
+        self.statusBar().showMessage("Mengecek update di GitHub…", 10000)
+        # di thread terpisah: jendela tidak "Not Responding" walau koneksi lambat/offline
+        self._upd_runner.start(lambda lg, pr, stop: check_latest(), self._update_done,
+                               lambda m: self._update_done({"error": m}))
+
+    def _update_done(self, info: dict) -> None:
+        self.statusBar().clearMessage()
         if "error" in info:
             QMessageBox.warning(self, "Cek update", "Tidak bisa terhubung ke GitHub (komputer mungkin offline).\n\n"
                                 f"Detail: {info['error']}\n\nCek manual: {REPO_URL}/releases/latest")

@@ -45,7 +45,7 @@ class ExtractPage(QWidget):
         self._build()
         state.evidence_changed.connect(self._on_evidence)
         state.data_changed.connect(self.refresh_stats)
-        self.hw_ready.connect(lambda t: self.hw_lbl.setText("MESIN: " + t))
+        self.hw_ready.connect(self._show_hw)   # slot milik widget -> selalu dijalankan di thread GUI
         import threading
 
         threading.Thread(target=self._detect_hw, daemon=True).start()
@@ -213,6 +213,9 @@ class ExtractPage(QWidget):
         self.console.setMaximumBlockCount(50000)
         lc.body.addWidget(self.console)
         root.addWidget(lc, 1)
+
+    def _show_hw(self, text: str) -> None:
+        self.hw_lbl.setText("MESIN: " + text)
 
     def _detect_hw(self) -> None:
         try:

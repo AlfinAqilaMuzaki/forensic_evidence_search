@@ -69,7 +69,8 @@ def _read(ws: Path, archived: bool) -> Optional[WorkspaceInfo]:
         try:
             info = dict(c.execute("SELECT key, value FROM case_info"))
             n_files = c.execute("SELECT COUNT(*) FROM files").fetchone()[0]
-            n_done = c.execute("SELECT COUNT(*) FROM files WHERE status='done'").fetchone()[0]
+            n_done = c.execute("SELECT COUNT(*) FROM files WHERE status IN ('done','duplicate','skipped')"
+                               ).fetchone()[0]
             n_seg = c.execute("SELECT COUNT(*) FROM segments").fetchone()[0]
         finally:
             c.close()
