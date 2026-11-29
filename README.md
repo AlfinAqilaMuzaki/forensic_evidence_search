@@ -20,7 +20,7 @@ modul ini menemukan foto yang sama atau mirip di dalam folder bukti, walaupun fo
 itu sudah di-crop, di-resize, dikompres, di-screenshot, diberi watermark, atau
 diganti namanya.
 
-> **Versi:** 2.5.0 &nbsp;•&nbsp; **Platform:** Windows 10/11 64-bit &nbsp;•&nbsp;
+> **Versi:** 2.5.1 &nbsp;•&nbsp; **Platform:** Windows 10/11 64-bit &nbsp;•&nbsp;
 > **Mode:** 100% offline (tidak ada data yang dikirim ke internet) &nbsp;•&nbsp;
 > **Pembuat:** Alfin Aqila Muzaki
 
@@ -73,6 +73,9 @@ Buka aplikasi lewat ikon **Cyber Forensic Evidence Search** di **Desktop** atau 
 `CyberForensicEvidenceSearch-GPU-Pack-v<versi>.exe` (+ file `.bin`-nya) dari halaman Releases,
 lalu jalankan setelah aplikasi utama terpasang. Transkrip suara & video menjadi ± 3× lebih cepat
 (lihat [Kecepatan & hardware](#10-kecepatan-hardware--skala-hasil-pengukuran)).
+**Tanpa GPU NVIDIA** (grafis Intel/AMD atau tanpa GPU): cukup pasang installer utama. Semua fitur
+berjalan lengkap memakai CPU, dan Paket GPU tidak diperlukan. Installer Paket GPU akan memperingatkan
+bila tidak menemukan GPU NVIDIA.
 
 **Update ke versi baru.** Buka **TENTANG → CEK UPDATE**. Bila ada versi baru, aplikasi membuka
 halaman download; unduh Setup baru lalu jalankan (Lanjut → Pasang → Selesai). Lokasi instalasi
@@ -1077,7 +1080,7 @@ hanya melihat satu angka gabungan.
 |---|---|
 | **Pembuat** | **Alfin Aqila Muzaki** |
 | **Repository resmi** | <https://github.com/AlfinAqilaMuzaki/forensic_evidence_search> |
-| **Versi** | 2.5.0 |
+| **Versi** | 2.5.1 |
 
 Cyber Forensic Evidence Search dirancang dan dikembangkan oleh **Alfin Aqila Muzaki**.
 Identitas pembuat dan alamat repository resmi ikut tercantum di aplikasi, di setiap
@@ -1089,6 +1092,6 @@ silakan disampaikan melalui menu **Issues** di repository tersebut.
 
 ---
 
-*Cyber Forensic Evidence Search v2.5.0 — dibuat oleh Alfin Aqila Muzaki —
+*Cyber Forensic Evidence Search v2.5.1 — dibuat oleh Alfin Aqila Muzaki —
 <https://github.com/AlfinAqilaMuzaki/forensic_evidence_search>. Alat bantu forensik
 digital; hasil pengenalan otomatis wajib diverifikasi oleh pemeriksa.*
