@@ -82,6 +82,7 @@ def build_markdown() -> tuple[str, list[str]]:
     text = re.sub(r"(?m)^---\s*$", "", text)
     # kalimat yang merujuk instalasi/developer
     text = re.sub(r"(?m)^> Ingin menjalankan dari source.*\n(> .*\n)*", "", text)
+    text = re.sub(r"(?m)^> \*\*Menjalankan dari source code.*\n(> .*\n)*", "", text)  # catatan developer
     text = text.replace("(dokumentasi/", "(")
     # Python-Markdown butuh indentasi 4 spasi untuk isi bertingkat (README memakai 3)
     text = re.sub(r"(?m)^ {3}(?=\S)", "    ", text)

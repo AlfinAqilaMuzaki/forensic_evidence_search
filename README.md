@@ -76,11 +76,12 @@ lalu jalankan setelah aplikasi utama terpasang. Transkrip suara & video menjadi 
 **Tanpa GPU NVIDIA** (grafis Intel/AMD atau tanpa GPU): cukup pasang installer utama. Semua fitur
 berjalan lengkap memakai CPU, dan Paket GPU tidak diperlukan. Installer Paket GPU akan memperingatkan
 bila tidak menemukan GPU NVIDIA.
+👉 Belum tahu komputer Anda punya GPU NVIDIA atau tidak? Lihat
+[8.10 Cara cek GPU NVIDIA](#810-cara-cek-gpu-nvidia-perlu-paket-gpu-atau-tidak).
 
-**Update ke versi baru.** Buka **TENTANG → CEK UPDATE**. Bila ada versi baru, aplikasi membuka
-halaman download; unduh Setup baru lalu jalankan (Lanjut → Pasang → Selesai). Lokasi instalasi
-lama dipakai otomatis, dan **data analisis serta paket bukti diamankan tetap utuh**. Cek update
-adalah satu-satunya fitur yang memakai internet, dan hanya berjalan saat tombolnya ditekan.
+**Sudah pernah instal versi lama?** **Tidak perlu uninstall atau menghapus apa pun.** Cukup jalankan
+Setup versi baru di atas versi lama. Data analisis, riwayat, audit log, dan paket bukti diamankan
+**tetap utuh**. Langkah lengkapnya ada di [8.11 Cara update ke versi baru](#811-cara-update-ke-versi-baru).
 
 **Uninstall:** *Settings → Apps → Installed apps → Cyber Forensic Evidence Search → Uninstall*.
 Folder `DATA_ANALISIS` (hasil analisis dan paket bukti) **tidak** ikut terhapus, supaya
@@ -656,6 +657,122 @@ misalnya hasil permintaan data ke platform atau dari perangkat pemilik akun):
 | Signal, WeChat, Telegram iPhone | database terenkripsi SQLCipher | Tidak bisa dibaca tanpa kunci. Ditandai **GAGAL – TERENKRIPSI** di Inventaris |
 
 ---
+
+### 8.10 Cara cek GPU NVIDIA (perlu Paket GPU atau tidak?)
+
+Paket GPU **hanya** berguna untuk komputer dengan kartu grafis **NVIDIA** (GeForce, RTX, GTX,
+Quadro). Tanpa NVIDIA, aplikasi tetap lengkap dan memakai CPU. Pilih salah satu cara berikut.
+
+#### Cara 1 — Dari aplikasi (paling mudah, setelah aplikasi terpasang)
+
+Buka modul **01 EKSTRAKSI BUKTI** dan lihat baris **MESIN** di kotak *Status proses*. Artinya:
+
+| Tulisan di baris MESIN | Artinya | Yang perlu dilakukan |
+|---|---|---|
+| `GPU: NVIDIA GeForce … (dipakai: transkrip) • Transkrip: CUDA` | Ada GPU NVIDIA dan **sudah dipakai** | Tidak perlu apa-apa ✅ |
+| `GPU: NVIDIA GeForce … (tidak dipakai — pasang Paket GPU) • Transkrip: CPU` | Ada GPU NVIDIA tetapi **belum dipakai** | Pasang **Paket GPU NVIDIA**, lalu tutup & buka lagi aplikasi |
+| `GPU: tidak ada GPU NVIDIA • Transkrip: CPU` | Komputer **tidak** punya GPU NVIDIA (Intel/AMD/tanpa GPU) | Tidak perlu Paket GPU. Aplikasi sudah berjalan optimal di CPU ✅ |
+| Paket GPU sudah dipasang tapi tetap `Transkrip: CPU` | Driver NVIDIA terlalu lama / belum terpasang | Update driver NVIDIA (lihat catatan di bawah), lalu buka lagi aplikasi |
+
+> Baris **MESIN** muncul beberapa detik setelah aplikasi dibuka (tulisan awalnya
+> *"Mendeteksi CPU / RAM / GPU…"*). Bagian **OCR** di baris yang sama menunjukkan berapa proses paralel
+> yang dipakai untuk foto, misalnya `OCR: 3 proses paralel`.
+
+#### Cara 2 — Task Manager (bisa dicek sebelum instal)
+
+1. Tekan **Ctrl + Shift + Esc** untuk membuka **Task Manager**.
+2. Buka tab **Performance** (*Kinerja*). Pada Windows 11, ikon kedua di panel kiri.
+3. Lihat daftar **GPU 0**, **GPU 1**, dst. di panel kiri.
+
+| Yang terlihat | Artinya |
+|---|---|
+| Ada tulisan **NVIDIA GeForce / RTX / GTX / Quadro** | ✅ Punya GPU NVIDIA → pasang Paket GPU |
+| Dua GPU: **Intel(R) UHD/Iris** *dan* **NVIDIA …** (umum di laptop gaming) | ✅ Punya GPU NVIDIA → pasang Paket GPU (aplikasi otomatis memakai yang NVIDIA) |
+| Hanya **Intel(R) UHD / Iris Xe / Arc** | ❌ Tidak ada NVIDIA → cukup installer utama |
+| Hanya **AMD Radeon** | ❌ Tidak ada NVIDIA → cukup installer utama (akselerasi hanya untuk NVIDIA) |
+| Tab GPU tidak muncul sama sekali | Driver grafis belum terpasang / komputer virtual → cukup installer utama |
+
+#### Cara 3 — Device Manager
+
+Tekan **Windows + X**, pilih **Device Manager**, lalu buka **Display adapters**. Bila ada nama berawalan
+**NVIDIA**, komputer punya GPU NVIDIA.
+
+#### Cara 4 — Perintah `nvidia-smi` (sekaligus cek driver)
+
+Tekan **Windows + R**, ketik `cmd`, Enter, lalu ketik:
+```
+nvidia-smi
+```
+
+| Hasil | Artinya |
+|---|---|
+| Muncul tabel berisi nama GPU (mis. *NVIDIA GeForce GTX 1650*) dan **Driver Version** | ✅ GPU NVIDIA & driver terpasang. Perhatikan nomor *Driver Version* |
+| `'nvidia-smi' is not recognized as an internal or external command` | ❌ Tidak ada GPU NVIDIA, **atau** ada tetapi driver NVIDIA belum terpasang (cek dengan Cara 2/3) |
+| `NVIDIA-SMI has failed because it couldn't communicate with the NVIDIA driver` | Driver NVIDIA bermasalah → instal ulang / update driver |
+
+> **Driver NVIDIA:** Paket GPU membutuhkan driver NVIDIA **versi 528 atau lebih baru** (CUDA 12).
+> Cek versinya lewat `nvidia-smi` (Cara 4). Bila lebih lama, update lewat aplikasi **NVIDIA App /
+> GeForce Experience** atau unduh di **nvidia.com/drivers** (pilih model GPU Anda), lalu restart komputer.
+> VRAM minimal yang disarankan: 2 GB.
+
+### 8.11 Cara update ke versi baru
+
+**Tidak perlu uninstall, tidak perlu menghapus folder lama, tidak perlu memindahkan data.**
+Installer versi baru otomatis menimpa program versi lama di lokasi yang sama, sementara semua
+data tetap utuh.
+
+#### Yang TETAP AMAN saat update
+
+| Data | Keterangan |
+|---|---|
+| `DATA_ANALISIS` (hasil ekstraksi, hash, segmen teks) | Tidak disentuh installer |
+| Riwayat analisis, nama & catatan analisis | Tetap muncul di **RIWAYAT** |
+| Audit log berantai hash | Tetap utuh; rantai hash tidak terputus |
+| Paket **bukti diamankan** & laporan PDF/HTML | Tidak disentuh |
+| Paket GPU NVIDIA (folder `gpu`) | Tetap terpasang dan langsung dipakai versi baru |
+| Pilihan tema, ikon Desktop & menu Start | Tetap; ikon otomatis mengarah ke versi baru |
+
+#### Langkah update
+
+**A. Dari versi 2.5.0 ke atas (ada tombol CEK UPDATE)**
+1. Buka aplikasi, klik **TENTANG** (kanan atas), lalu klik **CEK UPDATE**.
+2. Jika muncul *"Versi baru vX tersedia"*, klik **Yes**. Halaman download di GitHub terbuka.
+3. Di bagian **Assets**, unduh **dua file** installer utama ke **folder yang sama**:
+   `CyberForensicEvidenceSearch-Setup-vX.exe` dan `CyberForensicEvidenceSearch-Setup-vX-1.bin`.
+4. **Tutup aplikasi** Cyber Forensic Evidence Search.
+5. Double-click `CyberForensicEvidenceSearch-Setup-vX.exe`, lalu **Lanjut → Pasang → Selesai**.
+   Lokasi instalasi lama sudah terisi otomatis; biarkan apa adanya.
+6. Buka aplikasi. Nomor versi baru tampil di header (`v2.5.1`, dst.) dan di **TENTANG**.
+
+**B. Dari versi lama 2.1.0 – 2.4.x (belum ada tombol CEK UPDATE)**
+1. Buka <https://github.com/AlfinAqilaMuzaki/forensic_evidence_search/releases/latest>.
+2. Lanjutkan seperti **langkah 3 – 6** di atas.
+3. Setelah itu, update berikutnya cukup lewat **TENTANG → CEK UPDATE**.
+
+**C. Paket GPU NVIDIA saat update**
+- Paket GPU yang sudah terpasang **tetap berfungsi** setelah aplikasi utama di-update. Tidak perlu
+  dipasang ulang, kecuali catatan rilis versi baru menyebutkan Paket GPU berubah.
+- Bila ingin memasang/memperbarui Paket GPU: unduh `…GPU-Pack-vX.exe` + `…GPU-Pack-vX-1.bin`
+  ke folder yang sama, lalu jalankan **setelah** aplikasi utama terpasang. Lokasinya terdeteksi otomatis.
+
+#### Kapan perlu uninstall?
+Hanya bila ingin **menghapus aplikasi sepenuhnya** dari komputer: *Settings → Apps → Installed apps →
+Cyber Forensic Evidence Search → Uninstall*. Folder `DATA_ANALISIS` **tidak** ikut terhapus (supaya
+bukti tidak hilang). Hapus manual bila memang sudah tidak diperlukan.
+
+#### Masalah yang mungkin muncul saat update
+
+| Masalah | Penyebab & solusi |
+|---|---|
+| Installer meminta *"Masukkan Disk 2"* / *file .bin tidak ditemukan* | File `.bin` belum diunduh, belum selesai diunduh, atau tidak satu folder dengan `.exe`. Unduh ulang dan pastikan ukurannya sesuai halaman rilis (± 1,6 GB) |
+| Installer menampilkan halaman *"aplikasi berikut sedang memakai file…"* | Aplikasi masih terbuka. Pilih **tutup aplikasi secara otomatis** lalu **Lanjut**, atau tutup aplikasi sendiri (cek juga ikon di taskbar) lalu lanjutkan |
+| Muncul *"Windows protected your PC"* | Klik **More info → Run anyway** (installer belum memiliki sertifikat tanda tangan digital berbayar) |
+| Antivirus kantor memblokir installer | Minta tim IT mengizinkan file tersebut. Keaslian file bisa dicek dari hash SHA-256 di halaman rilis |
+| Setelah update, versi di header masih lama | Pastikan Setup dijalankan sampai **Selesai**, lalu buka aplikasi lewat ikon Desktop / menu Start |
+| CEK UPDATE menampilkan *"Tidak bisa terhubung ke GitHub"* | Komputer offline / jaringan kantor memblokir GitHub. Unduh installer dari komputer lain yang terhubung internet, lalu pindahkan lewat flashdisk |
+
+> **Menjalankan dari source code (developer):** cukup `git pull` di folder project, lalu jalankan ulang
+> aplikasi. Bila `requirements.txt` berubah, jalankan juga `pip install -r requirements.txt`.
 
 ## 9. Cara melihat & membaca hasil
 
